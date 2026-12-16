@@ -4,8 +4,10 @@ require 'ostruct'
 require 'faraday'
 require 'faraday/excon'
 require 'faraday/multipart'
+require 'faraday/retry'
 require 'excon'
 require 'logger'
+require_relative 'persistent_excon_adapter'
 
 module LinkedData
   module Client
@@ -29,6 +31,7 @@ module LinkedData
       @settings.links_attr              ||= 'links'
       @settings.cache                   ||= false
       @settings.enable_long_request_log ||= false
+      @settings.timeout                 ||= 60 # seconds, per request
       @settings.purl_prefix             ||= 'http://purl.example.org'
       @settings.purl_host               ||= 'purl.example.org'
 
@@ -42,8 +45,13 @@ module LinkedData
     def config_connection(options = {})
       return if @settings_run_connection
 
-      store = options[:cache_store]
-      @settings.conn = Faraday.new(@settings.rest_url) do |faraday|
+      @settings.conn = build_connection(@settings.rest_url, options[:cache_store])
+      @settings_run_connection = true
+    end
+
+    # Builds the Faraday connection used for all API requests.
+    def build_connection(url, store = nil)
+      Faraday.new(url) do |faraday|
         if @settings.enable_long_request_log
           require_relative 'middleware/faraday-long-requests'
           faraday.use :long_requests
@@ -71,14 +79,18 @@ module LinkedData
 
         faraday.request :multipart
         faraday.request :url_encoded
-        faraday.adapter :excon
+        # Reused connections can be closed by the server while idle; retry
+        # GET/HEAD once on a fresh socket. Other methods are never retried.
+        faraday.request :retry, max: 1, interval: 0, methods: %i[get head],
+                                exceptions: [Faraday::ConnectionFailed, Excon::Error::Socket]
+        # Keep connections open between requests (see PersistentExconAdapter).
+        faraday.adapter LinkedData::Client::PersistentExconAdapter
         faraday.headers = {
           'Accept' => 'application/json',
           'Authorization' => "apikey token=#{@settings.apikey}",
           'User-Agent' => "NCBO API Ruby Client v#{LinkedData::Client::VERSION}"
         }
       end
-      @settings_run_connection = true
     end
 
     def connection_configured?

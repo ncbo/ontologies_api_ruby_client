@@ -68,7 +68,7 @@ module LinkedData
             response = conn.get do |req|
               req.url path
               req.params = params.dup
-              req.options[:timeout] = 60
+              req.options[:timeout] = options[:timeout] || LinkedData::Client.settings.timeout || 60
               req.headers.merge!(headers)
               req.headers[:invalidate_cache] = invalidate_cache
             end
@@ -161,7 +161,7 @@ module LinkedData
           response = conn.delete do |req|
             req.url path
             req.params = params.dup
-            req.options[:timeout] = options[:timeout] || 60
+            req.options[:timeout] = options[:timeout] || LinkedData::Client.settings.timeout || 60
             req.headers.merge!(headers)
           end
         rescue StandardError => e
@@ -234,7 +234,7 @@ module LinkedData
             responses << get(path, params)
           end
         end
-        threads.join
+        threads.each(&:join)
         responses
       end
 

@@ -24,6 +24,7 @@ LinkedData::Client.config do |config|
   config.apikey     = "your_apikey"
   config.links_attr = "links"
   config.cache      = false
+  config.timeout    = 60 # seconds per request (default 60)
 end
 ```
 
