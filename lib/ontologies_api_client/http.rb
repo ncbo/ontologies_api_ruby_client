@@ -68,9 +68,10 @@ module LinkedData
             response = conn.get do |req|
               req.url path
               req.params = params.dup
-              req.options[:timeout] = 60
+              req.options[:timeout] = options[:timeout] || LinkedData::Client.settings.timeout || 60
               req.headers.merge!(headers)
-              req.headers[:invalidate_cache] = invalidate_cache
+              # Read and removed by the cache middleware. Header values must be strings.
+              req.headers[:invalidate_cache] = 'true' if invalidate_cache
             end
           rescue StandardError => e
             params = Faraday::Utils.build_query(params)
@@ -161,7 +162,7 @@ module LinkedData
           response = conn.delete do |req|
             req.url path
             req.params = params.dup
-            req.options[:timeout] = options[:timeout] || 60
+            req.options[:timeout] = options[:timeout] || LinkedData::Client.settings.timeout || 60
             req.headers.merge!(headers)
           end
         rescue StandardError => e
@@ -191,6 +192,9 @@ module LinkedData
       private
 
       def self.custom_req(obj, file, file_attribute, req)
+        # Set explicitly: the connection's timeouts are shared, so a request
+        # without its own would run with whatever the previous request set.
+        req.options[:timeout] = LinkedData::Client.settings.timeout || 60
         req.headers['Content-Type'] = 'application/json'
 
         if file
@@ -234,7 +238,7 @@ module LinkedData
             responses << get(path, params)
           end
         end
-        threads.join
+        threads.each(&:join)
         responses
       end
 

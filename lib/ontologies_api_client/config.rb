@@ -2,9 +2,9 @@
 
 require 'ostruct'
 require 'faraday'
-require 'faraday/excon'
 require 'faraday/multipart'
-require 'excon'
+require 'faraday/net_http_persistent'
+require 'faraday/retry'
 require 'logger'
 
 module LinkedData
@@ -29,6 +29,8 @@ module LinkedData
       @settings.links_attr              ||= 'links'
       @settings.cache                   ||= false
       @settings.enable_long_request_log ||= false
+      @settings.timeout                 ||= 60 # seconds, per request
+      @settings.idle_timeout            ||= 5 # seconds before an unused connection is reopened
       @settings.purl_prefix             ||= 'http://purl.example.org'
       @settings.purl_host               ||= 'purl.example.org'
 
@@ -42,8 +44,13 @@ module LinkedData
     def config_connection(options = {})
       return if @settings_run_connection
 
-      store = options[:cache_store]
-      @settings.conn = Faraday.new(@settings.rest_url) do |faraday|
+      @settings.conn = build_connection(@settings.rest_url, options[:cache_store])
+      @settings_run_connection = true
+    end
+
+    # Builds the Faraday connection used for all API requests.
+    def build_connection(url, store = nil)
+      Faraday.new(url) do |faraday|
         if @settings.enable_long_request_log
           require_relative 'middleware/faraday-long-requests'
           faraday.use :long_requests
@@ -71,14 +78,24 @@ module LinkedData
 
         faraday.request :multipart
         faraday.request :url_encoded
-        faraday.adapter :excon
+        # A kept-open connection can still be dropped by the server; retry
+        # GET/HEAD once on a new one. Other methods are never retried.
+        faraday.request :retry, max: 1, interval: 0, methods: %i[get head],
+                                exceptions: [Faraday::ConnectionFailed, Net::HTTP::Persistent::Error]
+        require_relative 'middleware/faraday-string-headers'
+        faraday.use :string_headers
+        # Keep connections open between requests. A connection idle longer than
+        # idle_timeout is reopened before use, so it must stay below the API
+        # server's keep-alive timeout (65s on BioPortal's API nginx).
+        faraday.adapter :net_http_persistent do |http|
+          http.idle_timeout = LinkedData::Client.settings.idle_timeout || 5
+        end
         faraday.headers = {
           'Accept' => 'application/json',
           'Authorization' => "apikey token=#{@settings.apikey}",
           'User-Agent' => "NCBO API Ruby Client v#{LinkedData::Client::VERSION}"
         }
       end
-      @settings_run_connection = true
     end
 
     def connection_configured?
