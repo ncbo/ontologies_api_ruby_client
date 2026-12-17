@@ -20,10 +20,9 @@ Gem::Specification.new do |gem|
 
   gem.add_dependency('activesupport', '8.0.3')
   gem.add_dependency('addressable', '~> 2.8')
-  gem.add_dependency('excon')
   gem.add_dependency('faraday')
-  gem.add_dependency('faraday-excon')
   gem.add_dependency('faraday-multipart')
+  gem.add_dependency('faraday-net_http_persistent', '~> 2.3')
   gem.add_dependency('faraday-retry', '~> 2.0')
   gem.add_dependency('lz4_flex', '~> 1.1.2')
   gem.add_dependency('multi_json')

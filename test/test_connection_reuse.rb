@@ -23,6 +23,7 @@ class ConnectionReuseTest < Minitest::Test
     rescue IOError, Errno::EBADF
       nil
     end
+    @idle_timeout_was = LinkedData::Client.settings.idle_timeout
     @conn = LinkedData::Client.build_connection("http://127.0.0.1:#{@server.addr[1]}")
   end
 
@@ -35,7 +36,9 @@ class ConnectionReuseTest < Minitest::Test
       end
       client.read(headers['content-length'].to_i) if headers['content-length']
       @requests << request_line.split.first
+      break if request_line.include?('/drop') # read the request, then hang up
       sleep 2 if request_line.include?('/slow')
+      sleep 0.5 if request_line.include?('/pause')
       body = '{"ok":true}'
       client.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" \
                    "Content-Length: #{body.bytesize}\r\n\r\n#{body}")
@@ -48,6 +51,7 @@ class ConnectionReuseTest < Minitest::Test
   end
 
   def teardown
+    LinkedData::Client.settings.idle_timeout = @idle_timeout_was
     @server.close
     @thread.join(1)
   end
@@ -87,11 +91,19 @@ class ConnectionReuseTest < Minitest::Test
     t&.join(1)
   end
 
-  def test_connections_are_per_thread
+  def test_concurrent_requests_use_separate_connections
     @close_after_response = false
-    Thread.new { @conn.get('/a') }.join
+    2.times.map { Thread.new { @conn.get('/pause') } }.each(&:join)
+    assert_equal 2, @accepts, 'two requests in flight must not share a connection'
+  end
+
+  def test_idle_connection_is_reopened
+    @close_after_response = false
+    LinkedData::Client.settings.idle_timeout = 0.2
+    @conn.get('/a')
+    sleep 0.4
     @conn.get('/b')
-    assert_equal 2, @accepts, 'a thread must not reuse another thread\'s connection'
+    assert_equal 2, @accepts, 'a connection idle past idle_timeout must be replaced'
   end
 
   def test_later_request_timeout_is_honoured
@@ -102,10 +114,31 @@ class ConnectionReuseTest < Minitest::Test
     end
   end
 
-  def test_post_is_not_retried
+  # The production failure: the server closed a kept-open connection, and the
+  # next POST went out on it and failed.
+  def test_post_after_server_dropped_connection_is_sent_once_and_succeeds
     @conn.get('/a')
     sleep 0.1
-    assert_raises(Faraday::ConnectionFailed) { @conn.post('/b', 'x=1') }
-    assert_equal 1, @requests.size, 'POST must not be resent'
+    assert_equal 200, @conn.post('/b', 'x=1').status
+    assert_equal %w[GET POST], [@requests.pop(timeout: 1), @requests.pop(timeout: 1)]
+    assert @requests.empty?, 'POST must be sent exactly once'
+  end
+
+  def test_post_dropped_after_sending_is_not_resent
+    @close_after_response = false
+    assert_raises(Faraday::ConnectionFailed) { @conn.post('/drop', 'x=1') }
+    assert_equal 'POST', @requests.pop(timeout: 1)
+    sleep 0.2
+    assert @requests.empty?, 'POST must not be resent'
+  end
+
+  def test_multipart_upload
+    @close_after_response = false
+    file = Faraday::Multipart::FilePart.new(StringIO.new('ontology body'), 'text/plain', 'o.owl')
+    response = @conn.post('/upload') do |req|
+      LinkedData::Client::HTTP.custom_req({ acronym: 'X' }, file, 'file', req)
+    end
+    assert_equal 200, response.status
+    assert_equal 'POST', @requests.pop(timeout: 1)
   end
 end

@@ -191,6 +191,9 @@ module LinkedData
       private
 
       def self.custom_req(obj, file, file_attribute, req)
+        # Set explicitly: the connection's timeouts are shared, so a request
+        # without its own would run with whatever the previous request set.
+        req.options[:timeout] = LinkedData::Client.settings.timeout || 60
         req.headers['Content-Type'] = 'application/json'
 
         if file

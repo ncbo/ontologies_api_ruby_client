@@ -25,6 +25,7 @@ LinkedData::Client.config do |config|
   config.links_attr = "links"
   config.cache      = false
   config.timeout    = 60 # seconds per request (default 60)
+  config.idle_timeout = 5 # seconds an unused connection is kept before reopening (default 5)
 end
 ```
 

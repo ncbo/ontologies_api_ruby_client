@@ -2,12 +2,10 @@
 
 require 'ostruct'
 require 'faraday'
-require 'faraday/excon'
 require 'faraday/multipart'
+require 'faraday/net_http_persistent'
 require 'faraday/retry'
-require 'excon'
 require 'logger'
-require_relative 'persistent_excon_adapter'
 
 module LinkedData
   module Client
@@ -32,6 +30,7 @@ module LinkedData
       @settings.cache                   ||= false
       @settings.enable_long_request_log ||= false
       @settings.timeout                 ||= 60 # seconds, per request
+      @settings.idle_timeout            ||= 5 # seconds before an unused connection is reopened
       @settings.purl_prefix             ||= 'http://purl.example.org'
       @settings.purl_host               ||= 'purl.example.org'
 
@@ -79,12 +78,16 @@ module LinkedData
 
         faraday.request :multipart
         faraday.request :url_encoded
-        # Reused connections can be closed by the server while idle; retry
-        # GET/HEAD once on a fresh socket. Other methods are never retried.
+        # A kept-open connection can still be dropped by the server; retry
+        # GET/HEAD once on a new one. Other methods are never retried.
         faraday.request :retry, max: 1, interval: 0, methods: %i[get head],
-                                exceptions: [Faraday::ConnectionFailed, Excon::Error::Socket]
-        # Keep connections open between requests (see PersistentExconAdapter).
-        faraday.adapter LinkedData::Client::PersistentExconAdapter
+                                exceptions: [Faraday::ConnectionFailed, Net::HTTP::Persistent::Error]
+        # Keep connections open between requests. A connection idle longer than
+        # idle_timeout is reopened before use, so it must stay below the API
+        # server's keep-alive timeout (65s on BioPortal's API nginx).
+        faraday.adapter :net_http_persistent do |http|
+          http.idle_timeout = LinkedData::Client.settings.idle_timeout || 5
+        end
         faraday.headers = {
           'Accept' => 'application/json',
           'Authorization' => "apikey token=#{@settings.apikey}",
