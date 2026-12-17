@@ -70,7 +70,8 @@ module LinkedData
               req.params = params.dup
               req.options[:timeout] = options[:timeout] || LinkedData::Client.settings.timeout || 60
               req.headers.merge!(headers)
-              req.headers[:invalidate_cache] = invalidate_cache
+              # Read and removed by the cache middleware. Header values must be strings.
+              req.headers[:invalidate_cache] = 'true' if invalidate_cache
             end
           rescue StandardError => e
             params = Faraday::Utils.build_query(params)

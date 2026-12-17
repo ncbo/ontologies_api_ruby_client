@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
+require 'minitest/mock'
 require 'socket'
 require_relative '../lib/ontologies_api_client'
 
@@ -140,5 +141,15 @@ class ConnectionReuseTest < Minitest::Test
     end
     assert_equal 200, response.status
     assert_equal 'POST', @requests.pop(timeout: 1)
+  end
+
+  # With caching off nothing removes the internal invalidate_cache header, and
+  # Net::HTTP rejects non-string header values.
+  def test_client_get_without_cache
+    @close_after_response = false
+    LinkedData::Client::HTTP.stub(:conn, @conn) do
+      assert LinkedData::Client::HTTP.get('/a').ok
+      assert LinkedData::Client::HTTP.get('/b', invalidate_cache: true).ok
+    end
   end
 end
