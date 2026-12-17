@@ -36,6 +36,7 @@ class ConnectionReuseTest < Minitest::Test
         headers[name.downcase] = value.strip
       end
       client.read(headers['content-length'].to_i) if headers['content-length']
+      @last_headers = headers
       @requests << request_line.split.first
       break if request_line.include?('/drop') # read the request, then hang up
       sleep 2 if request_line.include?('/slow')
@@ -151,5 +152,19 @@ class ConnectionReuseTest < Minitest::Test
       assert LinkedData::Client::HTTP.get('/a').ok
       assert LinkedData::Client::HTTP.get('/b', invalidate_cache: true).ok
     end
+  end
+
+  # After a save, ReadWrite stores session[:last_updated] as a Float, which
+  # LastUpdated sends as the NCBO-Cache header. Net::HTTP rejects non-strings.
+  def test_float_header_from_session_is_sent_as_string
+    @close_after_response = false
+    stamp = 1_766_002_561.25
+    Thread.current[:session] = { last_updated: stamp }
+    LinkedData::Client::HTTP.stub(:conn, @conn) do
+      assert LinkedData::Client::HTTP.get('/a').ok
+    end
+    assert_equal stamp.to_s, @last_headers['ncbo-cache']
+  ensure
+    Thread.current[:session] = nil
   end
 end

@@ -82,6 +82,8 @@ module LinkedData
         # GET/HEAD once on a new one. Other methods are never retried.
         faraday.request :retry, max: 1, interval: 0, methods: %i[get head],
                                 exceptions: [Faraday::ConnectionFailed, Net::HTTP::Persistent::Error]
+        require_relative 'middleware/faraday-string-headers'
+        faraday.use :string_headers
         # Keep connections open between requests. A connection idle longer than
         # idle_timeout is reopened before use, so it must stay below the API
         # server's keep-alive timeout (65s on BioPortal's API nginx).
